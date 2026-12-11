@@ -1,10 +1,15 @@
+
 import mongoose, { Document, Schema } from 'mongoose';
-import { Permissions, PermissionType, Roles, RoleType } from '../enums/role.enum';
-import { RolePermissions } from '../utils/role-permission';
+import {
+  Permissions,
+  PermissionType,
+  Roles,
+  RoleType,
+} from '../enums/role.enum';
 
 export interface RoleDocument extends Document {
   name: RoleType;
-  permission: Array<PermissionType>;
+  permission: PermissionType[];
 }
 
 const roleSchema = new Schema<RoleDocument>(
@@ -15,13 +20,12 @@ const roleSchema = new Schema<RoleDocument>(
       required: true,
       unique: true,
     },
+
     permission: {
       type: [String],
       enum: Object.values(Permissions),
       required: true,
-      default: function (this: RoleDocument) {
-        return RolePermissions[this.name];
-      },
+      default: [],
     },
   },
   {
@@ -29,7 +33,9 @@ const roleSchema = new Schema<RoleDocument>(
   }
 );
 
-const RoleModel = mongoose.model<RoleDocument>('Role', roleSchema);
+const RoleModel = mongoose.model<RoleDocument>(
+  'Role',
+  roleSchema
+);
 
 export default RoleModel;
-

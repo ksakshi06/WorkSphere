@@ -1,181 +1,219 @@
-import { TaskPriorityEnum, TaskStatusEnum } from '../enums/task.enum'; // Importing enums for task priority and status
-import MemberModel from '../models/member.model'; // Importing the Member model
-import ProjectModel from '../models/project.model'; // Importing the Project model
-import TaskModel from '../models/task.model'; // Importing the Task model
-import WorkspaceModel from '../models/workspace.model'; // Importing the Workspace model
-import { BadRequestException, NotFoundException } from '../utils/appError'; // Importing custom error classes
 
-// Service to create a new task
+import { TaskModel } from '../models/task.model';
+import ProjectModel from '../models/project.model';
+import MemberModel from '../models/member.model';
+import { NotFoundException } from '../utils/appError';
+
+import {
+  createTaskSchema,
+  updateTaskSchema,
+} from '../validation/task.validation';
+
+import { z } from 'zod';
+
+// Types inferred directly from Zod validation schemas
+type CreateTaskInput = z.infer<typeof createTaskSchema>;
+type UpdateTaskInput = z.infer<typeof updateTaskSchema>;
+
+interface TaskFilters {
+  projectId?: string;
+  status?: string[];
+  priority?: string[];
+  assignedTo?: string[];
+  dueDate?: string;
+  keyword?: string;
+}
+
+interface Pagination {
+  pageSize: number;
+  pageNumber: number;
+}
+
+// CREATE TASK
 export const createTaskService = async (
-  workspaceId: string, // Workspace ID
-  projectId: string, // Project ID
-  userId: string, // User ID of the creator
-  body: {
-    // Task details
-    title: string; // Task title
-    description?: string; // Optional task description
-    priority: string; // Task priority
-    status: string; // Task status
-    assignedTo?: string | null; // Optional user ID to assign the task
-    dueDate?: string; // Optional due date for the task
-  }
+  workspaceId: string,
+  projectId: string,
+  userId: string,
+  body: CreateTaskInput
 ) => {
-  const { title, description, priority, status, assignedTo, dueDate } = body; // Destructuring task details
-  const project = await ProjectModel.findById(projectId); // Fetching the project by ID
-  if (!project || project.workspace.toString() !== workspaceId) {
-    // Validating project existence and workspace association
-    throw new NotFoundException('Project not found'); // Throwing error if project is invalid
+  const project = await ProjectModel.findOne({
+    _id: projectId,
+    workspace: workspaceId,
+  });
+
+  if (!project) {
+    throw new NotFoundException('Project not found');
   }
 
-  if (assignedTo) {
-    // If the task is assigned to a user
-    const isAssignedUserMember = await MemberModel.exists({
-      userId: assignedTo, // Checking if the user is a member of the workspace
-      workspaceId: workspaceId,
+  // Validate assigned user only when an ID is provided
+  if (body.assignedTo) {
+    const member = await MemberModel.findOne({
+      userId: body.assignedTo,
+      workspaceId,
     });
 
-    if (!isAssignedUserMember) {
-      // If the user is not a member
-      throw new NotFoundException('Assigned user is not a member of the workspace'); // Throw error
+    if (!member) {
+      throw new NotFoundException(
+        'Assigned user is not a member of this workspace'
+      );
     }
   }
 
-  const task = new TaskModel({
-    title, // Setting task title
-    description, // Setting task description
-    priority: priority || TaskPriorityEnum.MEDIUM, // Defaulting priority to MEDIUM if not provided
-    status: status || TaskStatusEnum.TODO, // Defaulting status to TODO if not provided
-    assignedTo, // Setting assigned user
-    dueDate, // Setting due date
-    workspace: workspaceId, // Associating task with workspace
-    project: projectId, // Associating task with project
-    createdBy: userId, // Setting the creator of the task
+  const task = await TaskModel.create({
+    ...body,
+    project: projectId,
+    workspace: workspaceId,
+    createdBy: userId,
   });
 
-  await task.save(); // Saving the task to the database
-
-  return { task }; // Returning the created task
+  return { task };
 };
 
-// Service to update an existing task
+// UPDATE TASK
 export const updateTaskService = async (
-  workspaceId: string, // Workspace ID
-  projectId: string, // Project ID
-  taskId: string, // Task ID
-  body: {
-    // Task update details
-    title?: string; // Optional updated title
-    description?: string; // Optional updated description
-    priority?: string; // Optional updated priority
-    status?: string; // Optional updated status
-    assignedTo?: string | null; // Optional updated assigned user
-    dueDate?: string; // Optional updated due date
-  }
+  workspaceId: string,
+  projectId: string,
+  taskId: string,
+  body: UpdateTaskInput
 ) => {
-  const { title, description, priority, status, assignedTo, dueDate } = body; // Destructuring update details
+  const project = await ProjectModel.findOne({
+    _id: projectId,
+    workspace: workspaceId,
+  });
 
-  const project = await ProjectModel.findById(projectId); // Fetching the project by ID
-  if (!project || project.workspace.toString() !== workspaceId) {
-    // Validating project existence and workspace association
-    throw new NotFoundException('Project not found or does not belong to this workspace'); // Throw error if invalid
+  if (!project) {
+    throw new NotFoundException('Project not found');
   }
 
-  const task = await TaskModel.findById(taskId); // Fetching the task by ID
-  if (!task || task.project.toString() !== projectId) {
-    // Validating task existence and project association
-    throw new NotFoundException('Task not found or task is not part of this project'); // Throw error if invalid
+  const task = await TaskModel.findOne({
+    _id: taskId,
+    workspace: workspaceId,
+    project: projectId,
+  });
+
+  if (!task) {
+    throw new NotFoundException('Task not found');
+  }
+
+  // Validate assigned user only when a non-null ID is provided
+  if (body.assignedTo) {
+    const member = await MemberModel.findOne({
+      userId: body.assignedTo,
+      workspaceId,
+    });
+
+    if (!member) {
+      throw new NotFoundException(
+        'Assigned user is not a member of this workspace'
+      );
+    }
   }
 
   const updatedTask = await TaskModel.findByIdAndUpdate(
-    taskId, // Task ID to update
+    taskId,
     {
-      title, // Updating title
-      description, // Updating description
-      priority, // Updating priority
-      status, // Updating status
-      assignedTo, // Updating assigned user
-      dueDate, // Updating due date
+      $set: body,
     },
-    { new: true } // Returning the updated document
-  );
+    {
+      new: true,
+      runValidators: true,
+    }
+  )
+    .populate('assignedTo', 'name profilePicture')
+    .populate('project', 'name');
 
-  if (!updatedTask) {
-    // If the update fails
-    throw new BadRequestException('Failed to update task'); // Throw error
-  }
-
-  return { task: updatedTask }; // Returning the updated task
+  return { task: updatedTask };
 };
 
-// Service to fetch all tasks with filters and pagination
+// GET ALL TASKS WITH FILTERS AND PAGINATION
 export const getAllTasksService = async (
-  workspaceId: string, // Workspace ID
-  filters: {
-    // Filters for querying tasks
-    projectId?: string; // Optional project ID filter
-    status?: string[]; // Optional status filter
-    priority?: string[]; // Optional priority filter
-    assignedTo?: string[]; // Optional assigned user filter
-    dueDate?: string; // Optional due date filter
-    keyword?: string; // Optional keyword filter
-  },
-  pagination: {
-    // Pagination details
-    pageSize: number; // Number of tasks per page
-    pageNumber: number; // Current page number
-  }
+  workspaceId: string,
+  filters: TaskFilters,
+  pagination: Pagination
 ) => {
-  const query: Record<string, any> = { workspace: workspaceId }; // Base query with workspace ID
-  const { projectId, status, priority, assignedTo, dueDate, keyword } = filters; // Destructuring filters
-  const { pageSize, pageNumber } = pagination; // Destructuring pagination details
+  const pageSize = Math.max(
+    1,
+    Math.min(Number(pagination.pageSize) || 10, 100)
+  );
 
-  if (projectId) {
-    // If project ID filter is provided
-    query.project = projectId; // Add project ID to query
+  const pageNumber = Math.max(
+    1,
+    Number(pagination.pageNumber) || 1
+  );
+
+  const skip = (pageNumber - 1) * pageSize;
+
+  const query: any = {
+    workspace: workspaceId,
+  };
+
+  // Filter by project
+  if (filters.projectId) {
+    query.project = filters.projectId;
   }
 
-  if (status && status.length > 0) {
-    // If status filter is provided
-    query.status = { $in: status }; // Add status filter to query
-  }
-
-  if (priority && priority.length > 0) {
-    // If priority filter is provided
-    query.priority = { $in: priority }; // Add priority filter to query
-  }
-
-  if (assignedTo && assignedTo.length > 0) {
-    // If assigned user filter is provided
-    query.assignedTo = { $in: assignedTo }; // Add assigned user filter to query
-  }
-
-  if (keyword) {
-    // If keyword filter is provided
-    query.title = { $regex: keyword, $options: 'i' }; // Add keyword filter to query (case-insensitive)
-  }
-
-  if (dueDate) {
-    // If due date filter is provided
-    query.dueDate = {
-      $eq: new Date(dueDate), // Add due date filter to query
+  // Filter by status
+  if (filters.status?.length) {
+    query.status = {
+      $in: filters.status,
     };
   }
 
-  const skip = (pageNumber - 1) * pageSize; // Calculate the number of documents to skip
+  // Filter by priority
+  if (filters.priority?.length) {
+    query.priority = {
+      $in: filters.priority,
+    };
+  }
+
+  // Filter by assigned user
+  if (filters.assignedTo?.length) {
+    query.assignedTo = {
+      $in: filters.assignedTo,
+    };
+  }
+
+  // Search by task title
+  if (filters.keyword?.trim()) {
+    query.title = {
+      $regex: filters.keyword.trim(),
+      $options: 'i',
+    };
+  }
+
+  // Filter by due date
+  if (filters.dueDate) {
+    const startDate = new Date(filters.dueDate);
+    const endDate = new Date(filters.dueDate);
+
+    if (!Number.isNaN(startDate.getTime())) {
+      startDate.setHours(0, 0, 0, 0);
+      endDate.setHours(23, 59, 59, 999);
+
+      query.dueDate = {
+        $gte: startDate,
+        $lte: endDate,
+      };
+    }
+  }
+
+  // Fetch tasks and total count simultaneously
   const [tasks, totalCount] = await Promise.all([
-    TaskModel.find(query) // Fetch tasks matching the query
-      .skip(skip) // Skip documents for pagination
-      .limit(pageSize) // Limit the number of documents per page
-      .sort({ createdAt: -1 }) // Sort tasks by creation date in descending order
-      .populate('assignedTo', '_id name profilePicture -password') // Populate assigned user details
-      .populate('project', '_id emoji name'), // Populate project details
-    TaskModel.countDocuments(query), // Count total tasks matching the query
+    TaskModel.find(query)
+      .populate('assignedTo', 'name profilePicture')
+      .populate('project', 'name')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(pageSize),
+
+    TaskModel.countDocuments(query),
   ]);
-  const totalPages = Math.ceil(totalCount / pageSize); // Calculate total pages
+
+  const totalPages = Math.ceil(totalCount / pageSize);
+
   return {
-    tasks, // Return fetched tasks
-    paginaion: {
-      // Return pagination details
+    tasks,
+    pagination: {
       pageSize,
       pageNumber,
       totalCount,
@@ -185,46 +223,40 @@ export const getAllTasksService = async (
   };
 };
 
-// Service to fetch a task by its ID
+// GET TASK BY ID
 export const getTaskByIdService = async (
-  workspaceId: string, // Workspace ID
-  projectId: string, // Project ID
-  taskId: string // Task ID
+  workspaceId: string,
+  projectId: string,
+  taskId: string
 ) => {
-  const project = await ProjectModel.findById(projectId); // Fetching the project by ID
-
-  if (!project || project.workspace.toString() !== workspaceId) {
-    // Validating project existence and workspace association
-    throw new NotFoundException('Project not found'); // Throw error if invalid
-  }
-
   const task = await TaskModel.findOne({
-    _id: taskId, // Task ID
-    project: projectId, // Project ID
-    workspace: workspaceId, // Workspace ID
-  }).populate('assignedTo', '_id name profilePicture -password'); // Populate assigned user details
+    _id: taskId,
+    workspace: workspaceId,
+    project: projectId,
+  })
+    .populate('assignedTo', 'name profilePicture')
+    .populate('project', 'name');
 
   if (!task) {
-    // If task is not found
-    throw new NotFoundException('Task not found'); // Throw error
+    throw new NotFoundException('Task not found');
   }
 
-  return {
-    task, // Return the fetched task
-  };
+  return { task };
 };
 
-// Service to delete a task by its ID
-export const deleteTaskByIdService = async (workspaceId: string, taskId: string) => {
+// DELETE TASK
+export const deleteTaskByIdService = async (
+  workspaceId: string,
+  taskId: string
+) => {
   const task = await TaskModel.findOneAndDelete({
-    _id: taskId, // Task ID
-    workspace: workspaceId, // Workspace ID
+    _id: taskId,
+    workspace: workspaceId,
   });
+
   if (!task) {
-    // If task is not found
-    throw new NotFoundException('Task not found or does not belong to this'); // Throw error
+    throw new NotFoundException('Task not found');
   }
 
-  return { task }; // Return the deleted task
+  return { task };
 };
-

@@ -1,85 +1,95 @@
-// Importing necessary modules and strategies for authentication
-import passport from 'passport'; // Passport.js for authentication
-import { Strategy as GoogleStrategy } from 'passport-google-oauth20'; // Google OAuth 2.0 strategy
-import { Strategy as LocalStrategy } from 'passport-local'; // Local authentication strategy
-import { config } from './app.config'; // Configuration file for environment variables
-import { Request } from 'express'; // Express Request object type
-import { NotFoundException } from '../utils/appError'; // Custom exception handling
-import { ProviderEnum } from '../enums/account-provider.enum'; // Enum for different account providers
+
+import passport from 'passport';
+import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
+import { Strategy as LocalStrategy } from 'passport-local';
+import { config } from './app.config';
+import { Request } from 'express';
+import { NotFoundException } from '../utils/appError';
+import { ProviderEnum } from '../enums/account-provider.enum';
+
 import {
   findUserById,
   loginOrCreateAccountService,
   verifyUserService,
-} from '../services/auth.service'; // Authentication services
+} from '../services/auth.service';
+
 import { signJwtToken } from '../utils/jwt';
-import { StrategyOptions, ExtractJwt, Strategy as JwtStrategy } from 'passport-jwt';
 
-// Setting up Google OAuth strategy
-passport.use(
-  new GoogleStrategy(
-    {
-      clientID: config.GOOGLE_CLIENT_ID, // Google client ID from environment variables
-      clientSecret: config.GOOGLE_CLIENT_SECRET, // Google client secret from environment variables
-      callbackURL: config.GOOGLE_CALLBACK_URL, // Callback URL after successful authentication
-      scope: ['profile', 'email'], // Google scopes to request profile and email data
-      passReqToCallback: true, // Pass the Express request object to the callback
-    },
-    async (req: Request, accessToken, refreshToken, profile, done) => {
-      try {
-        // Extract user information from the profile object returned by Google
-        const { email, sub: googleId, picture } = profile._json;
-        console.log(profile, 'profile'); // Debug: Log the full profile object
-        console.log(googleId, 'googleId'); // Debug: Log the Google ID
+import {
+  StrategyOptions,
+  ExtractJwt,
+  Strategy as JwtStrategy,
+} from 'passport-jwt';
 
-        // Handle missing Google ID case
-        if (!googleId) {
-          throw new NotFoundException('Google ID (sub) is missing'); // Throw custom exception
+// ==========================================
+// 1. GOOGLE OAUTH STRATEGY
+// ==========================================
+
+// Register Google authentication only when credentials exist.
+if (config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET) {
+  passport.use(
+    new GoogleStrategy(
+      {
+        clientID: config.GOOGLE_CLIENT_ID,
+        clientSecret: config.GOOGLE_CLIENT_SECRET,
+        callbackURL: config.GOOGLE_CALLBACK_URL,
+        scope: ['profile', 'email'],
+        passReqToCallback: true,
+      },
+      async (req: Request, accessToken, refreshToken, profile, done) => {
+        try {
+          const { email, sub: googleId, picture } = profile._json;
+
+          if (!googleId) {
+            throw new NotFoundException('Google ID (sub) is missing');
+          }
+
+          const { user } = await loginOrCreateAccountService({
+            provider: ProviderEnum.GOOGLE,
+            displayName: profile.displayName,
+            providerId: googleId,
+            picture: picture,
+            email: email,
+          });
+
+          const jwt = signJwtToken({ userId: user._id });
+
+          req.jwt = jwt;
+
+          return done(null, user);
+        } catch (error) {
+          return done(error, false);
         }
-
-        // Call a service to either log in or create a new account using Google credentials
-        const { user } = await loginOrCreateAccountService({
-          provider: ProviderEnum.GOOGLE, // Specify Google as the provider
-          displayName: profile.displayName, // User's display name
-          providerId: googleId, // Unique Google ID
-          picture: picture, // User's profile picture
-          email: email, // User's email address
-        });
-
-        const jwt = signJwtToken({ userId: user._id });
-
-        req.jwt = jwt;
-
-        // Indicate successful authentication by passing the user object
-        done(null, user);
-      } catch (error) {
-        // Handle any errors during the process
-        done(error, false);
       }
-    }
-  )
-);
+    )
+  );
+}
 
-// Setting up Local authentication strategy (username and password)
+// ==========================================
+// 2. LOCAL AUTHENTICATION STRATEGY
+// ==========================================
+
 passport.use(
   new LocalStrategy(
     {
-      usernameField: 'email', // Specifies that the username field in the request will be 'email'
-      passwordField: 'password', // Specifies that the password field in the request will be 'password'
-      session: false, // Enables persistent login sessions
+      usernameField: 'email',
+      passwordField: 'password',
+      session: false,
     },
     async (email, password, done) => {
       try {
-        // Verify the user with the given email and password using a service
         const user = await verifyUserService({ email, password });
-        // If successful, pass the user object to the next middleware
         return done(null, user);
       } catch (error: any) {
-        // If authentication fails, pass the error and false to indicate failure
         return done(error, false, { message: error?.message });
       }
     }
   )
 );
+
+// ==========================================
+// 3. JWT AUTHENTICATION STRATEGY
+// ==========================================
 
 interface JwtPayload {
   userId: string;
@@ -96,27 +106,35 @@ passport.use(
   new JwtStrategy(options, async (payload: JwtPayload, done) => {
     try {
       const user = await findUserById(payload.userId);
+
       if (!user) {
         return done(null, false);
       }
+
       return done(null, user);
     } catch (error) {
-      return done(null, false);
+      return done(error, false);
     }
   })
 );
 
-// Serialize the user object into the session
-passport.serializeUser((user: any, done) => done(null, user));
+// ==========================================
+// 4. SESSION SERIALIZATION
+// ==========================================
 
-// Deserialize the user object from the session
-passport.deserializeUser((user: any, done) => done(null, user));
+passport.serializeUser((user: any, done) => {
+  done(null, user);
+});
 
-export const passportAuthenticationJWT = passport.authenticate('jwt', { session: false });
-// export const passportAuthenticationGoogle = passport.authenticate('google', {
-//   scope: ['profile', 'email'],
-//   session: false,
-// });
+passport.deserializeUser((user: any, done) => {
+  done(null, user);
+});
 
-// export const passportAuthenticationLocal = passport.authenticate('local', { session: false });
+// ==========================================
+// 5. EXPORTED AUTHENTICATION MIDDLEWARE
+// ==========================================
 
+export const passportAuthenticationJWT = passport.authenticate(
+  'jwt',
+  { session: false }
+);

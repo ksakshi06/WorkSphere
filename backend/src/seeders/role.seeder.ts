@@ -1,46 +1,62 @@
+
 import 'dotenv/config';
 import mongoose from 'mongoose';
+
 import connectDatabase from '../config/database.config';
 import RoleModel from '../models/roles-permission.model';
 import { RolePermissions } from '../utils/role-permission';
 
-const seedRoles = async () => {
-  console.log('Seeding role started...');
+const seedRoles = async (): Promise<void> => {
+    console.log('Starting role seeding...');
 
-  try {
-    await connectDatabase();
-    const session = await mongoose.startSession();
-    session.startTransaction();
+    let session: mongoose.ClientSession | undefined;
 
-    console.log('Clearing existing roles');
-    await RoleModel.deleteMany({}, { session });
+    try {
+        await connectDatabase();
 
-    for (const roleName in RolePermissions) {
-      const role = roleName as keyof typeof RolePermissions;
-      const permissions = RolePermissions[role];
+        console.log('Starting role seeding transaction...');
 
-      const existingRole = await RoleModel.findOne({ name: role }).session(session);
-      if (!existingRole) {
-        const newRole = new RoleModel({
-          name: role,
-          permissions: permissions,
+        session = await mongoose.startSession();
+
+        await session.withTransaction(async () => {
+            for (const [roleName, permissions] of Object.entries(RolePermissions)) {
+
+                await RoleModel.updateOne(
+                    { name: roleName },
+                    {
+                        $set: {
+                            permission: permissions,
+                        },
+                    },
+                    {
+                        upsert: true,
+                        session,
+                        setDefaultsOnInsert: true,
+                    }
+                );
+
+                console.log(`Role ${roleName} seeded successfully.`);
+            }
         });
-        await newRole.save({ session });
-        console.log(`Role ${role} added with permissions.`);
-      } else {
-        console.log(`Role ${role} already exists.`);
-      }
+
+        console.log('All roles seeded successfully!');
+
+    } catch (error) {
+        console.error('Error during role seeding:', error);
+        process.exitCode = 1;
+
+    } finally {
+        if (session) {
+            await session.endSession();
+        }
+
+        await mongoose.disconnect();
+
+        console.log('MongoDB connection closed.');
     }
-    await session.commitTransaction();
-    console.log('Transaction Committed');
-    await session.endSession();
-    console.log('Session ended');
-    console.log('Seeding completed successfully.');
-    await mongoose.disconnect();
-  } catch (error) {
-    console.error('Error during seeding:', error);
-  }
 };
 
-seedRoles().catch((error) => console.error('Error running seed script', error));
-
+seedRoles().catch((error) => {
+    console.error('Unexpected seeder error:', error);
+    process.exitCode = 1;
+});

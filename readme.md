@@ -1,12 +1,12 @@
-# 🐒 Monkey - Project Management SaaS
+#  Monkey - Project Management SaaS
 
 Monkey is a powerful, scalable multi-tenancy project management platform built for modern teams and real-world B2B collaboration. With rich features like task management, project tracking, role-based access control, and data analytics, Monkey enables organizations to streamline productivity, enhance collaboration, and manage projects efficiently across multiple workspaces.
 
 ---
 
-## 🚀 Demo
+##  Demo
 
-> Live Link [Monkey - Project management](https://prajapatiroshan.github.io/project-management)
+> Live Link [Monkey - Project management]
 
 ---
 
@@ -91,10 +91,3 @@ The system is extensible and can scale from small team use to enterprise-level o
 All backend routes are listed in the main project documentation or docs/api.md (if added). Refer to it for complete endpoint documentation grouped by auth, workspace, project, and task management.
 
 ---
-
-## 📞 Contact
-
-Author: Roshan prajapati
-
-LinkedIn: [roshan_prajapati](https://www.linkedin.com/in/roshanprajapati/)
-
